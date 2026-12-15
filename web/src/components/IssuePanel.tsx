@@ -23,11 +23,14 @@ function AutoTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) 
 
 const isSave = (e: React.KeyboardEvent) => e.key === 'Enter' && (e.metaKey || e.ctrlKey);
 
-function Title({ issue }: { issue: IssueDetail }) {
+/** Read-only until double-clicked, so a single click can select text without editing. */
+export function Title({ issue }: { issue: IssueDetail }) {
   const { update } = useIssueActions();
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(issue.summary);
   useEffect(() => setDraft(issue.summary), [issue.summary]);
   const save = () => {
+    setEditing(false);
     const v = draft.trim();
     if (!v) return setDraft(issue.summary);
     if (v !== issue.summary) update(issue.key, { summary: v }, { summary: v });
@@ -35,16 +38,22 @@ function Title({ issue }: { issue: IssueDetail }) {
   return (
     <AutoTextarea
       className="title-input"
+      aria-label="Título"
+      readOnly={!editing}
+      title={editing ? undefined : 'Doble clic para editar'}
       value={draft}
+      onDoubleClick={() => setEditing(true)}
       onChange={(e) => setDraft(e.target.value.replace(/\n/g, ''))}
-      onBlur={save}
+      onBlur={() => editing && save()}
       onKeyDown={(e) => {
+        if (!editing) return;
         if (e.key === 'Enter') {
           e.preventDefault();
           e.currentTarget.blur();
         } else if (e.key === 'Escape') {
           e.stopPropagation();
           setDraft(issue.summary);
+          setEditing(false);
           e.currentTarget.blur();
         }
       }}
@@ -52,12 +61,66 @@ function Title({ issue }: { issue: IssueDetail }) {
   );
 }
 
-function Description({ issue }: { issue: IssueDetail }) {
+export const EDIT_HINT_KEY = 'myjira.descriptionEditHintCount';
+export const EDIT_HINT_MAX = 10;
+const EDIT_HINT_MS = 2000;
+/** How long a click waits to be sure it isn't the first half of a double click. */
+const DOUBLE_CLICK_MS = 300;
+
+function readHintCount() {
+  try {
+    return Number(localStorage.getItem(EDIT_HINT_KEY)) || 0;
+  } catch {
+    return EDIT_HINT_MAX;
+  }
+}
+
+/**
+ * The first EDIT_HINT_MAX single clicks on a description show a «double click to edit» hint.
+ * The click waits DOUBLE_CLICK_MS so a double click never counts as one.
+ */
+function useEditHint() {
+  const [shown, setShown] = useState(false);
+  const pending = useRef<number | undefined>(undefined);
+  const hide = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(pending.current);
+      clearTimeout(hide.current);
+    },
+    [],
+  );
+  const dismiss = () => {
+    clearTimeout(pending.current);
+    clearTimeout(hide.current);
+    setShown(false);
+  };
+  const click = () => {
+    clearTimeout(pending.current);
+    if (readHintCount() >= EDIT_HINT_MAX) return;
+    pending.current = window.setTimeout(() => {
+      const n = readHintCount();
+      if (n >= EDIT_HINT_MAX) return;
+      try {
+        localStorage.setItem(EDIT_HINT_KEY, String(n + 1));
+      } catch {
+        /* storage unavailable */
+      }
+      setShown(true);
+      clearTimeout(hide.current);
+      hide.current = window.setTimeout(() => setShown(false), EDIT_HINT_MS);
+    }, DOUBLE_CLICK_MS);
+  };
+  return { shown, click, dismiss };
+}
+
+export function Description({ issue }: { issue: IssueDetail }) {
   const { update } = useIssueActions();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(issue.description);
   const [saving, setSaving] = useState(false);
   const mentions = useMentions();
+  const hint = useEditHint();
   useEffect(() => {
     if (!editing) setDraft(issue.description);
   }, [issue.description, editing]);
@@ -73,7 +136,29 @@ function Description({ issue }: { issue: IssueDetail }) {
 
   if (!editing) {
     return issue.descriptionHtml ? (
-      <div className="prose clickable" title="Clic para editar" onClick={(e) => !(e.target as HTMLElement).closest('a') && setEditing(true)} dangerouslySetInnerHTML={{ __html: issue.descriptionHtml }} />
+      <div className="description-view" onMouseLeave={hint.dismiss}>
+        <div
+          className="prose clickable"
+          title="Doble clic para editar"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('a')) return;
+            // The second click of a double click, or the end of a text selection, isn't a single click.
+            if (e.detail > 1 || window.getSelection()?.toString()) return hint.dismiss();
+            hint.click();
+          }}
+          onDoubleClick={(e) => {
+            if ((e.target as HTMLElement).closest('a')) return;
+            hint.dismiss();
+            setEditing(true);
+          }}
+          dangerouslySetInnerHTML={{ __html: issue.descriptionHtml }}
+        />
+        {hint.shown && (
+          <div className="edit-hint" role="tooltip">
+            Doble clic para editar
+          </div>
+        )}
+      </div>
     ) : (
       <button className="placeholder" onClick={() => setEditing(true)}>
         Añadir descripción…
