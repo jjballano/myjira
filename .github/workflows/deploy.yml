@@ -1,0 +1,30 @@
+# Despliegue en producción al fusionar en main (decisión de Jesús, 2026-12-16).
+# Llama a deploy-gate a través de Cloudflare Access con el token de servicio de esta app.
+# deploy-gate solo acepta POST /v1/deploy/myjira con este token; los tokens de Coolify no salen de la VM.
+# Secretos: CF_ACCESS_CLIENT_ID y CF_ACCESS_CLIENT_SECRET, que crea `vault-setup deploy-gate`.
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Pedir el despliegue a deploy-gate
+        env:
+          CF_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          curl --fail-with-body -sS --max-time 30 --retry 3 \
+            -X POST "https://deploy.jjballano.com/v1/deploy/myjira" \
+            -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" \
+            -H 'Content-Type: application/json' --data "{\"sha\":\"$SHA\"}"
