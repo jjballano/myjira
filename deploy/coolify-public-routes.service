@@ -1,0 +1,20 @@
+[Unit]
+Description=Compile public app routes from Coolify (reserved hosts excluded)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/lib/coolify-public-routes/sync-proxy.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+UMask=0022
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/data/coolify/proxy/public-routes
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
